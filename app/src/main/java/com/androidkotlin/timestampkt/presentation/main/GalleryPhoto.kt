@@ -14,14 +14,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-internal const val INTERNAL_PHOTO_PREFIX = "workday-photo:"
 internal const val EXPIRED_PHOTO = "workday-photo-expired"
 
 internal fun photoFile(context: Context, reference: String): File? {
-    if (!reference.startsWith(INTERNAL_PHOTO_PREFIX)) return null
-    val name = reference.removePrefix(INTERNAL_PHOTO_PREFIX)
-    if (!name.matches(Regex("[0-9]+_[a-f0-9-]+\\.jpg"))) return null
-    return File(context.filesDir, "photos/$name")
+    return internalPhotoFile(context.filesDir, reference)
 }
 
 internal fun photoContentUri(context: Context, reference: String): android.net.Uri {

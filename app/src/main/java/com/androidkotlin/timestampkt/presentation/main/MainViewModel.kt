@@ -16,14 +16,19 @@ import com.androidkotlin.timestampkt.domain.usecase.GetTimeRecordsUseCase
 import com.androidkotlin.timestampkt.domain.usecase.ImportTimeRecordsBackupUseCase
 import com.androidkotlin.timestampkt.domain.usecase.UpdateTimeRecordUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import com.androidkotlin.timestampkt.data.preferences.SettingsManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import android.content.Context
 import java.io.File
 import java.util.Calendar
@@ -39,31 +44,50 @@ class MainViewModel @Inject constructor(
     private val deleteAllTimeRecordsUseCase: DeleteAllTimeRecordsUseCase,
     private val exportTimeRecordsBackupUseCase: ExportTimeRecordsBackupUseCase,
     private val importTimeRecordsBackupUseCase: ImportTimeRecordsBackupUseCase,
-    private val timeRecordRepository: TimeRecordRepository
+    private val timeRecordRepository: TimeRecordRepository,
+    private val settingsManager: SettingsManager,
+    @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
     val allRecords: Flow<List<TimeRecord>> = getTimeRecordsUseCase()
     val pagedRecords: Flow<PagingData<TimeRecord>> = getPagedTimeRecordsUseCase().cachedIn(viewModelScope)
 
-    private val _foregroundCount = MutableStateFlow(0)
-    val foregroundCount: StateFlow<Int> = _foregroundCount.asStateFlow()
     private val _photoPrompt = MutableStateFlow<PhotoPrompt?>(null)
     internal val photoPrompt: StateFlow<PhotoPrompt?> = _photoPrompt.asStateFlow()
     internal fun setPhotoPrompt(prompt: PhotoPrompt?) { _photoPrompt.value = prompt }
-    private var handledForegroundCount = 0
+    private val _automaticRecordId = MutableStateFlow<String?>(null)
+    val automaticRecordId: StateFlow<String?> = _automaticRecordId.asStateFlow()
+    private val _operationMessage = MutableStateFlow<String?>(null)
+    val operationMessage: StateFlow<String?> = _operationMessage.asStateFlow()
+    private val photoMutex = Mutex()
+    private val startupMutex = Mutex()
     private var skipNextForeground = false
 
     fun suppressNextForeground() { skipNextForeground = true }
     fun clearForegroundSuppression() { skipNextForeground = false }
     fun onAppForegrounded() {
         if (skipNextForeground) skipNextForeground = false
-        else _foregroundCount.value += 1
+        else viewModelScope.launch {
+            startupMutex.withLock {
+                _photoPrompt.value = null
+                if (settingsManager.shouldAddAutoRecord()) {
+                    val recordId = addTimeRecordUseCase("앱 시작 시 자동 기록")
+                    settingsManager.updateLastAutoRecordDate()
+                    _automaticRecordId.value = recordId
+                }
+                if (settingsManager.photoPromptEnabled.first()) {
+                    val schedule = settingsManager.photoPromptSchedule.first()
+                    photoMutex.withLock {
+                        _photoPrompt.value = photoPromptFor(Calendar.getInstance(), allRecords.first(), schedule)
+                    }
+                }
+            }
+        }
     }
-    fun claimForeground(count: Int): Boolean {
-        if (count <= handledForegroundCount) return false
-        handledForegroundCount = count
-        return true
+    fun clearAutomaticRecordId(id: String) {
+        if (_automaticRecordId.value == id) _automaticRecordId.value = null
     }
+    fun clearOperationMessage() { _operationMessage.value = null }
 
     private val _backupMessage = MutableStateFlow<String?>(null)
     val backupMessage: StateFlow<String?> = _backupMessage.asStateFlow()
@@ -74,32 +98,57 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    suspend fun addAutomaticRecord(): String = addTimeRecordUseCase("앱 시작 시 자동 기록")
-
-    suspend fun attachPhoto(recordId: String, type: PhotoType, previous: String?, photoUri: String): Boolean =
-        timeRecordRepository.replacePhotoIfMatching(recordId, type, previous, photoUri)
+    fun saveCapturedPhoto(recordId: String, type: PhotoType, previous: String?, file: File) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO + NonCancellable) {
+                photoMutex.withLock {
+                    var reference: String? = null
+                    try {
+                        reference = saveWatermarkedPhoto(appContext, file)
+                        val attached = timeRecordRepository.replacePhotoIfMatching(recordId, type, previous, reference)
+                        if (attached) {
+                            previous?.let { photoFile(appContext, it)?.delete() }
+                            _operationMessage.value = "${type.label} 사진이 저장되었습니다"
+                        } else {
+                            photoFile(appContext, reference)?.delete()
+                            _operationMessage.value = "기록 또는 사진이 변경되었습니다"
+                        }
+                    } catch (e: Exception) {
+                        reference?.let { photoFile(appContext, it)?.delete() }
+                        _operationMessage.value = "사진을 저장하지 못했습니다"
+                    } finally {
+                        file.delete()
+                    }
+                }
+            }
+        }
+    }
 
     suspend fun removePhoto(context: Context, record: TimeRecord, type: PhotoType): Boolean {
-        val reference = type.reference(record) ?: return false
-        if (!timeRecordRepository.replacePhotoIfMatching(record.id, type, reference, null)) return false
-        withContext(Dispatchers.IO) { photoFile(context, reference)?.delete() }
-        return true
+        return photoMutex.withLock {
+            val reference = type.reference(record) ?: return@withLock false
+            if (!timeRecordRepository.replacePhotoIfMatching(record.id, type, reference, null)) return@withLock false
+            withContext(Dispatchers.IO) { photoFile(context, reference)?.delete() }
+            true
+        }
     }
 
     suspend fun cleanupExpiredPhotos(context: Context, months: Int) {
         if (months == 0) return
         withContext(Dispatchers.IO) {
-            val cutoff = Calendar.getInstance().apply { add(Calendar.MONTH, -months) }.timeInMillis
-            val records = timeRecordRepository.getAllRecords().first()
-            val photos = File(context.filesDir, "photos").listFiles().orEmpty()
-            for (file in photos) {
-                val reference = INTERNAL_PHOTO_PREFIX + file.name
-                if (photoFile(context, reference) == null) continue
-                val createdAt = file.name.substringBefore('_').toLongOrNull() ?: continue
-                if (createdAt > cutoff || !file.delete()) continue
-                records.forEach { record ->
-                    PhotoType.entries.filter { it.reference(record) == reference }.forEach { type ->
-                        timeRecordRepository.replacePhotoIfMatching(record.id, type, reference, EXPIRED_PHOTO)
+            photoMutex.withLock {
+                val cutoff = Calendar.getInstance().apply { add(Calendar.MONTH, -months) }.timeInMillis
+                val records = timeRecordRepository.getAllRecords().first()
+                val photos = File(context.filesDir, "photos").listFiles().orEmpty()
+                for (file in photos) {
+                    val reference = INTERNAL_PHOTO_PREFIX + file.name
+                    if (photoFile(context, reference) == null) continue
+                    val createdAt = file.name.substringBefore('_').toLongOrNull() ?: continue
+                    if (createdAt > cutoff || !file.delete()) continue
+                    records.forEach { record ->
+                        PhotoType.entries.filter { it.reference(record) == reference }.forEach { type ->
+                            timeRecordRepository.replacePhotoIfMatching(record.id, type, reference, EXPIRED_PHOTO)
+                        }
                     }
                 }
             }
@@ -108,19 +157,40 @@ class MainViewModel @Inject constructor(
 
     fun updateRecord(record: TimeRecord) {
         viewModelScope.launch {
-            updateTimeRecordUseCase(record)
+            photoMutex.withLock {
+                val current = timeRecordRepository.getAllRecords().first().firstOrNull { it.id == record.id }
+                    ?: return@withLock
+                updateTimeRecordUseCase(current.copy(note = record.note))
+            }
         }
     }
 
     fun deleteRecord(record: TimeRecord) {
         viewModelScope.launch {
-            deleteTimeRecordUseCase(record)
+            photoMutex.withLock {
+                val current = timeRecordRepository.getAllRecords().first().firstOrNull { it.id == record.id }
+                    ?: return@withLock
+                deleteTimeRecordUseCase(current)
+                deleteInternalPhotos(listOf(current))
+            }
         }
     }
 
     fun deleteAllRecords() {
         viewModelScope.launch {
-            deleteAllTimeRecordsUseCase()
+            photoMutex.withLock {
+                val records = timeRecordRepository.getAllRecords().first()
+                deleteAllTimeRecordsUseCase()
+                deleteInternalPhotos(records)
+            }
+        }
+    }
+
+    private suspend fun deleteInternalPhotos(records: List<TimeRecord>) {
+        withContext(Dispatchers.IO) {
+            if (!deleteRecordPhotoFiles(appContext.filesDir, records)) {
+                _operationMessage.value = "기록은 삭제했지만 일부 사진 파일을 삭제하지 못했습니다"
+            }
         }
     }
 

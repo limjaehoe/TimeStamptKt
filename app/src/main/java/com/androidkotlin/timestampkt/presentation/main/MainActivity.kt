@@ -159,12 +159,14 @@ fun TimeStampApp(
     onDarkModeChange: (Boolean) -> Unit = {}
 ) {
     var currentScreen by remember { mutableStateOf("main") }
+    val takePhoto = rememberPhotoCapture(viewModel)
 
     when (currentScreen) {
         "main" -> {
             MainScreen(
                 viewModel = viewModel,
                 settingsManager = settingsManager,
+                onTakePhoto = takePhoto,
                 onNavigateToSettings = { currentScreen = "settings" }
             )
         }

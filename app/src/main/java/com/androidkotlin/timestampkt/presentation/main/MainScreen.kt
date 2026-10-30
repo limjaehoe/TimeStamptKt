@@ -13,7 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -24,17 +23,13 @@ import androidx.compose.ui.unit.sp
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
-import androidx.core.content.FileProvider
 import com.androidkotlin.timestampkt.data.preferences.SettingsManager
 import com.androidkotlin.timestampkt.domain.model.TimeRecord
 import com.androidkotlin.timestampkt.domain.model.PhotoType
 import com.androidkotlin.timestampkt.presentation.settings.SettingsScreen
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -43,6 +38,7 @@ import java.util.*
 fun MainScreen(
     viewModel: MainViewModel,
     settingsManager: SettingsManager,
+    onTakePhoto: (TimeRecord, PhotoType) -> Unit,
     onNavigateToSettings: () -> Unit
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
@@ -54,96 +50,16 @@ fun MainScreen(
 
     // 앱 시작 시 자동 기록 추가
     val scope = rememberCoroutineScope()
-    var automaticRecordId by remember { mutableStateOf<String?>(null) }
+    val automaticRecordId by viewModel.automaticRecordId.collectAsState()
     val context = LocalContext.current
-    var cameraRecordId by rememberSaveable { mutableStateOf<String?>(null) }
-    var cameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
-    var cameraPhotoType by rememberSaveable { mutableStateOf<String?>(null) }
-    var previousPhoto by rememberSaveable { mutableStateOf<String?>(null) }
-    val photoPrompt by viewModel.photoPrompt.collectAsState()
-    val foregroundCount by viewModel.foregroundCount.collectAsState()
     LaunchedEffect(Unit) {
         settingsManager.photoRetentionMonths.collect { months ->
             viewModel.cleanupExpiredPhotos(context.applicationContext, months)
         }
     }
 
-    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        viewModel.clearForegroundSuppression()
-        val recordId = cameraRecordId
-        val file = cameraFilePath?.let(::File)
-        val oldPhoto = previousPhoto
-        val type = cameraPhotoType?.let { name -> PhotoType.entries.firstOrNull { it.name == name } }
-        cameraRecordId = null
-        cameraFilePath = null
-        previousPhoto = null
-        cameraPhotoType = null
-        if (success && recordId != null && file != null && type != null) {
-            scope.launch {
-                try {
-                    val reference = withContext(Dispatchers.IO) { saveWatermarkedPhoto(context.applicationContext, file) }
-                    val attached = try { viewModel.attachPhoto(recordId, type, oldPhoto, reference) } catch (e: Exception) {
-                        photoFile(context, reference)?.delete()
-                        throw e
-                    }
-                    if (attached) {
-                        oldPhoto?.let { photoFile(context, it)?.delete() }
-                    } else {
-                        photoFile(context, reference)?.delete()
-                    }
-                    Toast.makeText(context, if (attached) "${type.label} 사진이 저장되었습니다" else "기록 또는 사진이 변경되었습니다", Toast.LENGTH_LONG).show()
-                } catch (e: Exception) {
-                    Toast.makeText(context, "사진을 저장하지 못했습니다", Toast.LENGTH_LONG).show()
-                } finally {
-                    file.delete()
-                }
-            }
-        } else {
-            file?.delete()
-        }
-    }
-
     val photoViewerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         viewModel.clearForegroundSuppression()
-    }
-
-    val launchCamera = {
-        try {
-            val directory = File(context.cacheDir, "camera").apply { mkdirs() }
-            val file = File.createTempFile("workday_", ".jpg", directory)
-            cameraFilePath = file.absolutePath
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.photos", file)
-            viewModel.suppressNextForeground()
-            cameraLauncher.launch(uri)
-        } catch (e: Exception) {
-            viewModel.clearForegroundSuppression()
-            cameraFilePath?.let { File(it).delete() }
-            cameraFilePath = null
-            cameraRecordId = null
-            cameraPhotoType = null
-            previousPhoto = null
-            Toast.makeText(context, "카메라를 열 수 없습니다", Toast.LENGTH_LONG).show()
-        }
-    }
-    val takePhoto: (TimeRecord, PhotoType) -> Unit = { record, type ->
-        cameraRecordId = record.id
-        cameraPhotoType = type.name
-        previousPhoto = type.reference(record)
-        launchCamera()
-    }
-
-    LaunchedEffect(foregroundCount) {
-        if (foregroundCount == 0 || !viewModel.claimForeground(foregroundCount)) return@LaunchedEffect
-        viewModel.setPhotoPrompt(null)
-        if (settingsManager.shouldAddAutoRecord()) {
-            val recordId = viewModel.addAutomaticRecord()
-            settingsManager.updateLastAutoRecordDate()
-            automaticRecordId = recordId
-        }
-        if (settingsManager.photoPromptEnabled.first()) {
-            val schedule = settingsManager.photoPromptSchedule.first()
-            viewModel.setPhotoPrompt(photoPromptFor(Calendar.getInstance(), viewModel.allRecords.first(), schedule))
-        }
     }
 
     Scaffold(
@@ -168,8 +84,8 @@ fun MainScreen(
             modifier = Modifier.padding(innerPadding),
             viewModel = viewModel,
             automaticRecordId = automaticRecordId,
-            onAutomaticRecordShown = { automaticRecordId = null },
-            onTakePhoto = takePhoto,
+            onAutomaticRecordShown = { automaticRecordId?.let(viewModel::clearAutomaticRecordId) },
+            onTakePhoto = onTakePhoto,
             onViewPhoto = { record, type ->
                 try {
                     val uri = photoContentUri(context, requireNotNull(type.reference(record)))
@@ -206,28 +122,6 @@ fun MainScreen(
             onDeleteRecord = { record ->
                 currentRecord = record
                 showDeleteDialog = true
-            }
-        )
-    }
-
-    photoPrompt?.let { prompt ->
-        AlertDialog(
-            onDismissRequest = { viewModel.setPhotoPrompt(null) },
-            title = { Text(if (prompt.record == null) "출근 기록이 없어요" else "${prompt.type.label} 사진 촬영") },
-            text = {
-                Text(if (prompt.record == null) "사진을 연결할 날짜의 출근 기록이 없어요."
-                    else "출근 기록에 ${prompt.type.label} 사진을 추가할까요?")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.setPhotoPrompt(null)
-                    prompt.record?.let { takePhoto(it, prompt.type) }
-                }) { Text(if (prompt.record == null) "확인" else "촬영") }
-            },
-            dismissButton = {
-                if (prompt.record != null) {
-                    TextButton(onClick = { viewModel.setPhotoPrompt(null) }) { Text("나중에") }
-                }
             }
         )
     }
@@ -300,7 +194,7 @@ fun MainScreen(
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             title = { Text("기록 삭제") },
-            text = { Text("이 출근 기록을 삭제하시겠습니까?") },
+            text = { Text("이 출근 기록과 앱에 저장된 사진을 삭제하시겠습니까? 갤러리 사진은 유지됩니다.") },
             confirmButton = {
                 TextButton(
                     onClick = {

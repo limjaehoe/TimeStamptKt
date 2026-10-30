@@ -1,5 +1,6 @@
 package com.androidkotlin.timestampkt.presentation.navigation
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -9,6 +10,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -22,6 +24,7 @@ import com.androidkotlin.timestampkt.presentation.leave.LeaveScreen
 import com.androidkotlin.timestampkt.presentation.leave.LeaveViewModel
 import com.androidkotlin.timestampkt.presentation.main.MainScreen
 import com.androidkotlin.timestampkt.presentation.main.MainViewModel
+import com.androidkotlin.timestampkt.presentation.main.rememberPhotoCapture
 import com.androidkotlin.timestampkt.presentation.settings.SettingsScreen
 
 // 네비게이션 경로를 상수로 정의
@@ -49,6 +52,17 @@ fun TimeStampNavigation(
     onDarkModeChange: (Boolean) -> Unit
 ) {
     val navController = rememberNavController()
+    val context = LocalContext.current
+    val takePhoto = rememberPhotoCapture(viewModel)
+    val photoPrompt by viewModel.photoPrompt.collectAsState()
+    val operationMessage by viewModel.operationMessage.collectAsState()
+
+    LaunchedEffect(operationMessage) {
+        operationMessage?.let {
+            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            viewModel.clearOperationMessage()
+        }
+    }
 
     Scaffold(
         bottomBar = {
@@ -87,6 +101,7 @@ fun TimeStampNavigation(
                 MainScreen(
                     viewModel = viewModel,
                     settingsManager = settingsManager,
+                    onTakePhoto = takePhoto,
                     // 더 이상 설정 화면으로 이동하는 콜백이 필요 없음
                     onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
                 )
@@ -111,5 +126,27 @@ fun TimeStampNavigation(
                 )
             }
         }
+    }
+
+    photoPrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = { viewModel.setPhotoPrompt(null) },
+            title = { Text(if (prompt.record == null) "출근 기록이 없어요" else "${prompt.type.label} 사진 촬영") },
+            text = {
+                Text(if (prompt.record == null) "사진을 연결할 날짜의 출근 기록이 없어요."
+                    else "출근 기록에 ${prompt.type.label} 사진을 추가할까요?")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.setPhotoPrompt(null)
+                    prompt.record?.let { takePhoto(it, prompt.type) }
+                }) { Text(if (prompt.record == null) "확인" else "촬영") }
+            },
+            dismissButton = {
+                if (prompt.record != null) {
+                    TextButton(onClick = { viewModel.setPhotoPrompt(null) }) { Text("나중에") }
+                }
+            }
+        )
     }
 }
