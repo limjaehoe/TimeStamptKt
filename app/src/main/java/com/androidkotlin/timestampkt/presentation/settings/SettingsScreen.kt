@@ -1,5 +1,6 @@
 package com.androidkotlin.timestampkt.presentation.settings
 
+import android.app.TimePickerDialog
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.androidkotlin.timestampkt.data.preferences.SettingsManager
+import com.androidkotlin.timestampkt.domain.model.PhotoPromptSchedule
+import com.androidkotlin.timestampkt.domain.model.PhotoTimeWindow
+import com.androidkotlin.timestampkt.domain.model.PhotoType
 import com.androidkotlin.timestampkt.presentation.main.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -40,6 +44,9 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val autoRecordEnabled = settingsManager.autoRecordEnabled.collectAsState(initial = true)
+    val photoPromptEnabled by settingsManager.photoPromptEnabled.collectAsState(initial = true)
+    val photoSchedule by settingsManager.photoPromptSchedule.collectAsState(initial = PhotoPromptSchedule())
+    val photoRetentionMonths by settingsManager.photoRetentionMonths.collectAsState(initial = 6)
     val backupMessage by viewModel.backupMessage.collectAsState()
     var pendingBackupJson by remember { mutableStateOf<String?>(null) }
 
@@ -209,6 +216,74 @@ fun SettingsScreen(
                             }
                         )
                     }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("앱 시작 시 사진 촬영 제안", style = MaterialTheme.typography.bodyLarge)
+                            Text("설정한 시간대에 사진 촬영 제안", style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = photoPromptEnabled, onCheckedChange = { enabled ->
+                            scope.launch { settingsManager.setPhotoPromptEnabled(enabled) }
+                        })
+                    }
+                    if (photoPromptEnabled) {
+                        PhotoType.entries.forEach { type ->
+                            val window = if (type == PhotoType.ARRIVAL) photoSchedule.arrival else photoSchedule.departure
+                            val formatted = String.format(Locale.KOREA, "%02d:%02d ~ %02d:%02d%s",
+                                window.start / 60, window.start % 60, window.end / 60, window.end % 60,
+                                if (window.crossesMidnight) " (다음 날)" else "")
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text("${type.label} 시간대")
+                                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                                    val use24Hour = android.text.format.DateFormat.is24HourFormat(context)
+                                    TimePickerDialog(context, { _, startHour, startMinute ->
+                                        TimePickerDialog(context, { _, endHour, endMinute ->
+                                            val updated = PhotoTimeWindow(startHour * 60 + startMinute, endHour * 60 + endMinute)
+                                            scope.launch {
+                                                if (!settingsManager.setPhotoPromptWindow(type, updated)) {
+                                                    Toast.makeText(context, "시작과 종료 시간을 다르게 설정하고 다른 시간대와 겹치지 않게 해주세요", Toast.LENGTH_LONG).show()
+                                                }
+                                            }
+                                        }, window.end / 60, window.end % 60, use24Hour).apply {
+                                            setTitle("${type.label} 제안 종료 시간")
+                                            show()
+                                        }
+                                    }, window.start / 60, window.start % 60, use24Hour).apply {
+                                        setTitle("${type.label} 제안 시작 시간")
+                                        show()
+                                    }
+                                }) { Text(formatted) }
+                            }
+                        }
+                        Text("종료 시각은 포함되지 않습니다.", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Text("사진 보관 기간", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    listOf(3 to "3개월", 6 to "6개월", 0 to "직접 삭제할 때까지").forEach { (months, label) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = photoRetentionMonths == months, onClick = {
+                                scope.launch { settingsManager.setPhotoRetentionMonths(months) }
+                            })
+                            Text(label)
+                        }
+                    }
+                    Text("앱을 열 때 기간이 지난 사진만 삭제합니다. 갤러리에 저장된 사진은 삭제하지 않습니다.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -267,7 +342,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "불러오면 현재 출근 기록이 백업 파일 내용으로 교체됩니다.",
+                        text = "불러오면 현재 출근 기록이 백업 파일 내용으로 교체됩니다. 사진과 사진 연결은 백업되지 않습니다.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

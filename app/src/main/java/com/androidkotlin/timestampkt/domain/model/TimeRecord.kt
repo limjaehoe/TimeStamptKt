@@ -9,5 +9,7 @@ data class TimeRecord(
     @PrimaryKey
     val id: String = java.util.UUID.randomUUID().toString(),
     val timestamp: Long = System.currentTimeMillis(),
-    val note: String = ""
+    val note: String = "",
+    val photoUri: String? = null,
+    val departurePhotoUri: String? = null
 )

@@ -10,13 +10,17 @@ data class TimeRecordEntity(
     @PrimaryKey
     val id: String,
     val timestamp: Long,
-    val note: String
+    val note: String,
+    val photoUri: String? = null,
+    val departurePhotoUri: String? = null
 ) {
     fun toDomainModel(): TimeRecord {
         return TimeRecord(
             id = id,
             timestamp = timestamp,
-            note = note
+            note = note,
+            photoUri = photoUri,
+            departurePhotoUri = departurePhotoUri
         )
     }
 
@@ -25,7 +29,9 @@ data class TimeRecordEntity(
             return TimeRecordEntity(
                 id = domainModel.id,
                 timestamp = domainModel.timestamp,
-                note = domainModel.note
+                note = domainModel.note,
+                photoUri = domainModel.photoUri,
+                departurePhotoUri = domainModel.departurePhotoUri
             )
         }
     }

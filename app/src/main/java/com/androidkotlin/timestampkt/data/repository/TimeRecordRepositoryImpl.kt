@@ -7,6 +7,7 @@ import androidx.paging.map
 import com.androidkotlin.timestampkt.data.local.dao.TimeRecordDao
 import com.androidkotlin.timestampkt.data.local.entity.TimeRecordEntity
 import com.androidkotlin.timestampkt.domain.model.TimeRecord
+import com.androidkotlin.timestampkt.domain.model.PhotoType
 import com.androidkotlin.timestampkt.domain.repository.TimeRecordRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -43,6 +44,12 @@ class TimeRecordRepositoryImpl @Inject constructor(
     override suspend fun updateRecord(record: TimeRecord) {
         timeRecordDao.update(TimeRecordEntity.fromDomainModel(record))
     }
+
+    override suspend fun replacePhotoIfMatching(recordId: String, type: PhotoType, oldUri: String?, newUri: String?): Boolean =
+        when (type) {
+            PhotoType.ARRIVAL -> timeRecordDao.replaceArrivalPhoto(recordId, oldUri, newUri)
+            PhotoType.DEPARTURE -> timeRecordDao.replaceDeparturePhoto(recordId, oldUri, newUri)
+        } > 0
 
     override suspend fun deleteRecord(record: TimeRecord) {
         timeRecordDao.delete(TimeRecordEntity.fromDomainModel(record))
