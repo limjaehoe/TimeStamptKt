@@ -1,6 +1,9 @@
 package com.androidkotlin.timestampkt.domain.usecase
 
 import com.androidkotlin.timestampkt.domain.model.LeaveRecord
+import com.androidkotlin.timestampkt.domain.model.BackupRecords
+import androidx.room.withTransaction
+import com.androidkotlin.timestampkt.data.local.database.TimeRecordDatabase
 import com.androidkotlin.timestampkt.domain.model.LeaveYearSetting
 import com.androidkotlin.timestampkt.domain.model.TimeRecord
 import com.androidkotlin.timestampkt.domain.repository.LeaveRepository
@@ -10,9 +13,16 @@ import javax.inject.Inject
 
 class ImportTimeRecordsBackupUseCase @Inject constructor(
     private val repository: TimeRecordRepository,
-    private val leaveRepository: LeaveRepository
+    private val leaveRepository: LeaveRepository,
+    private val database: TimeRecordDatabase
 ) {
-    suspend operator fun invoke(backupJson: String): Int {
+    suspend operator fun invoke(backup: BackupRecords) = database.withTransaction {
+        repository.replaceAllRecords(backup.records)
+        leaveRepository.replaceAll(backup.leaveRecords, backup.leaveYearSettings)
+    }
+}
+
+internal fun parseBackupJson(backupJson: String, photoLinks: Boolean): BackupRecords {
         val root = JSONObject(backupJson)
         val schemaVersion = root.optInt("schemaVersion", 0)
         require(schemaVersion in 1..2) { "지원하지 않는 백업 파일입니다." }
@@ -26,6 +36,8 @@ class ImportTimeRecordsBackupUseCase @Inject constructor(
                         id = item.getString("id"),
                         timestamp = item.getLong("timestamp"),
                         note = item.optString("note", ""),
+                        photoUri = if (photoLinks && !item.isNull("arrivalPhoto")) item.getString("arrivalPhoto") else null,
+                        departurePhotoUri = if (photoLinks && !item.isNull("departurePhoto")) item.getString("departurePhoto") else null,
                         departureAt = if (item.isNull("departureAt")) null else item.getLong("departureAt"),
                         departureTimeManual = !item.isNull("departureAt") && item.optBoolean("departureTimeManual")
                     )
@@ -33,7 +45,7 @@ class ImportTimeRecordsBackupUseCase @Inject constructor(
             }
         }
 
-        val leaveRecordsJson = root.optJSONArray("leaveRecords")
+        val leaveRecordsJson = if (schemaVersion >= 2 || root.has("leaveRecords")) root.getJSONArray("leaveRecords") else null
         val leaveRecords = buildList {
             if (leaveRecordsJson != null) {
                 for (index in 0 until leaveRecordsJson.length()) {
@@ -51,7 +63,7 @@ class ImportTimeRecordsBackupUseCase @Inject constructor(
             }
         }
 
-        val leaveYearSettingsJson = root.optJSONArray("leaveYearSettings")
+        val leaveYearSettingsJson = if (schemaVersion >= 2 || root.has("leaveYearSettings")) root.getJSONArray("leaveYearSettings") else null
         val leaveYearSettings = buildList {
             if (leaveYearSettingsJson != null) {
                 for (index in 0 until leaveYearSettingsJson.length()) {
@@ -66,8 +78,9 @@ class ImportTimeRecordsBackupUseCase @Inject constructor(
             }
         }
 
-        repository.replaceAllRecords(records)
-        leaveRepository.replaceAll(leaveRecords, leaveYearSettings)
-        return records.size
-    }
+        require(records.distinctBy { it.id }.size == records.size &&
+            leaveRecords.distinctBy { it.id }.size == leaveRecords.size &&
+            leaveYearSettings.distinctBy { it.year }.size == leaveYearSettings.size) { "백업에 중복된 기록이 있습니다." }
+        return BackupRecords(records, leaveRecords, leaveYearSettings,
+            if (root.isNull("createdAt")) null else root.getLong("createdAt"))
 }

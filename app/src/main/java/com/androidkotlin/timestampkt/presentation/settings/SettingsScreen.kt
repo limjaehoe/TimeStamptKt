@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,9 +28,7 @@ import com.androidkotlin.timestampkt.domain.model.PhotoPromptSchedule
 import com.androidkotlin.timestampkt.domain.model.PhotoTimeWindow
 import com.androidkotlin.timestampkt.domain.model.PhotoType
 import com.androidkotlin.timestampkt.presentation.main.MainViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,59 +49,23 @@ fun SettingsScreen(
     val photoSchedule by settingsManager.photoPromptSchedule.collectAsState(initial = PhotoPromptSchedule())
     val photoRetentionMonths by settingsManager.photoRetentionMonths.collectAsState(initial = 6)
     val backupMessage by viewModel.backupMessage.collectAsState()
-    var pendingBackupJson by remember { mutableStateOf<String?>(null) }
+    val backupBusy by viewModel.backupBusy.collectAsState()
+    val preview by viewModel.restorePreview.collectAsState()
+    var showBackupOptions by rememberSaveable { mutableStateOf(false) }
+    var includePhotos by rememberSaveable { mutableStateOf(true) }
 
     // 삭제 확인 다이얼로그 상태
     var showDeleteAllDialog by remember { mutableStateOf(false) }
 
-    val createBackupLauncher = rememberLauncherForActivityResult(
+    val createJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        val backupJson = pendingBackupJson
-        pendingBackupJson = null
-
-        if (uri == null || backupJson == null) return@rememberLauncherForActivityResult
-
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val outputStream = context.contentResolver.openOutputStream(uri)
-                        ?: error("백업 파일을 열 수 없습니다.")
-
-                    outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
-                        writer.write(backupJson)
-                    }
-                }
-            }.onSuccess {
-                viewModel.showBackupMessage("백업 파일을 저장했습니다.")
-            }.onFailure { error ->
-                viewModel.showBackupMessage(error.message ?: "백업 파일을 저장하지 못했습니다.")
-            }
-        }
-    }
-
+    ) { uri -> viewModel.clearForegroundSuppression(); uri?.let { viewModel.saveBackup(it, false) } }
+    val createZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri -> viewModel.clearForegroundSuppression(); uri?.let { viewModel.saveBackup(it, true) } }
     val openBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val inputStream = context.contentResolver.openInputStream(uri)
-                        ?: error("백업 파일을 열 수 없습니다.")
-
-                    inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                        reader.readText()
-                    }
-                }
-            }.onSuccess { backupJson ->
-                viewModel.restoreBackup(backupJson)
-            }.onFailure { error ->
-                viewModel.showBackupMessage(error.message ?: "백업 파일을 불러오지 못했습니다.")
-            }
-        }
-    }
+    ) { uri -> viewModel.clearForegroundSuppression(); uri?.let(viewModel::inspectBackup) }
 
     LaunchedEffect(backupMessage) {
         backupMessage?.let { message ->
@@ -336,15 +299,9 @@ fun SettingsScreen(
 
                     OutlinedButton(
                         onClick = {
-                            viewModel.createBackupJson { backupJson ->
-                                pendingBackupJson = backupJson
-                                val timestamp = SimpleDateFormat(
-                                    "yyyyMMdd_HHmmss",
-                                    Locale.KOREA
-                                ).format(Date())
-                                createBackupLauncher.launch("timestamp_backup_$timestamp.json")
-                            }
+                            showBackupOptions = true
                         },
+                        enabled = !backupBusy && preview == null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
@@ -359,10 +316,12 @@ fun SettingsScreen(
 
                     OutlinedButton(
                         onClick = {
+                            viewModel.suppressNextForeground()
                             openBackupLauncher.launch(
-                                arrayOf("application/json", "text/*", "*/*")
+                                arrayOf("*/*")
                             )
                         },
+                        enabled = !backupBusy && preview == null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
@@ -376,10 +335,11 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "불러오면 현재 출근 기록이 백업 파일 내용으로 교체됩니다. 사진과 사진 연결은 백업되지 않습니다.",
+                        text = "사진 포함 백업은 ZIP, 기록만 백업하면 JSON으로 저장됩니다.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (backupBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
             }
 
@@ -428,6 +388,46 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showBackupOptions) {
+        AlertDialog(
+            onDismissRequest = { showBackupOptions = false },
+            title = { Text("백업 파일 저장") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("사진 포함")
+                        Text(if (includePhotos) "기록과 출퇴근 사진 · ZIP" else "출근·연차 기록만 · JSON",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = includePhotos, onCheckedChange = { includePhotos = it })
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                showBackupOptions = false
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.KOREA).format(Date())
+                viewModel.suppressNextForeground()
+                if (includePhotos) createZipLauncher.launch("timestamp_backup_$stamp.zip")
+                else createJsonLauncher.launch("timestamp_backup_$stamp.json")
+            }) { Text("저장 위치 선택") } },
+            dismissButton = { TextButton(onClick = { showBackupOptions = false }) { Text("취소") } }
+        )
+    }
+    preview?.let { info ->
+        AlertDialog(
+            onDismissRequest = viewModel::cancelRestore,
+            title = { Text("백업을 복원할까요?") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(info.date?.let { SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA).format(Date(it)) }
+                    ?: "백업 날짜 미상")
+                Text("출근 ${info.records}건 · 연차 ${info.leaves}건 · 사진 ${info.photos}장")
+                Text(if (info.zip) "현재 출근·연차 기록과 앱 내부 사진을 이 백업으로 교체합니다. 복원한 사진에도 설정된 보관 기간이 적용됩니다."
+                    else "사진이 없는 JSON 백업입니다. 현재 출근·연차 기록이 교체되고, 현재 기록에 연결된 앱 내부 사진도 삭제됩니다.")
+            } },
+            confirmButton = { TextButton(onClick = viewModel::confirmRestore) { Text("교체 및 복원") } },
+            dismissButton = { TextButton(onClick = viewModel::cancelRestore) { Text("취소") } }
+        )
     }
 
     // 전체 삭제 확인 다이얼로그

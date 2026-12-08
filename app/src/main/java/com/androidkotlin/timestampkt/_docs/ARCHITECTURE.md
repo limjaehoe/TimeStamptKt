@@ -163,18 +163,17 @@ Hilt를 통해 의존성을 제공합니다.
 ### 백업 저장
 
 1. 설정 화면에서 백업 파일 저장 버튼을 누름
-2. `MainViewModel.createBackupJson()` 호출
-3. `ExportTimeRecordsBackupUseCase`가 전체 기록을 JSON 문자열로 변환
-4. Android 문서 저장 창에서 사용자가 저장 위치를 선택
-5. 선택한 파일에 JSON 백업을 저장
+2. 사진 포함 여부와 저장 위치를 선택
+3. `MainViewModel.saveBackup()`에서 출근·연차 기록과 연도별 설정을 함께 읽음
+4. 기록만 저장하면 JSON, 사진을 포함하면 기록과 연결된 JPEG를 담은 ZIP 파일 하나를 저장
 
 ### 백업 불러오기
 
 1. 설정 화면에서 백업 파일 불러오기 버튼을 누름
-2. Android 문서 선택 창에서 JSON 백업 파일 선택
-3. `MainViewModel.restoreBackup()` 호출
-4. `ImportTimeRecordsBackupUseCase`가 JSON을 파싱
-5. 기존 출근 기록을 백업 파일 내용으로 교체
+2. Android 문서 선택 창에서 JSON 또는 ZIP 파일 하나를 선택
+3. `inspectBackup()`이 백업 내용과 ZIP의 사진 연결·무결성을 검증하고 미리보기를 표시
+4. 확인 시 사진을 새 내부 파일명으로 배치하고 출근·연차 데이터를 한 트랜잭션에서 교체
+5. 성공하면 이전 기록의 내부 사진을 삭제하고, 실패하면 새로 배치한 사진만 정리
 
 백업 파일에는 출근 기록뿐 아니라 연차 기록과 연도별 지급 연차 설정도 함께 포함됩니다.
 
