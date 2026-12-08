@@ -51,6 +51,12 @@ class TimeRecordRepositoryImpl @Inject constructor(
             PhotoType.DEPARTURE -> timeRecordDao.replaceDeparturePhoto(recordId, oldUri, newUri)
         } > 0
 
+    override suspend fun attachDeparturePhoto(recordId: String, oldUri: String?, newUri: String, capturedAt: Long): Boolean =
+        timeRecordDao.attachDeparturePhoto(recordId, oldUri, newUri, capturedAt) > 0
+
+    override suspend fun enterDepartureTime(recordId: String, photo: String, previousAt: Long?, enteredAt: Long): Boolean =
+        timeRecordDao.enterDepartureTime(recordId, photo, previousAt, enteredAt) > 0
+
     override suspend fun deleteRecord(record: TimeRecord) {
         timeRecordDao.delete(TimeRecordEntity.fromDomainModel(record))
     }

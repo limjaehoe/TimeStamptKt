@@ -11,5 +11,7 @@ data class TimeRecord(
     val timestamp: Long = System.currentTimeMillis(),
     val note: String = "",
     val photoUri: String? = null,
-    val departurePhotoUri: String? = null
+    val departurePhotoUri: String? = null,
+    val departureAt: Long? = null,
+    val departureTimeManual: Boolean = false
 )

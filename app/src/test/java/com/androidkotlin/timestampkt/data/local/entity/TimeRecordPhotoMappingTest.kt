@@ -13,11 +13,12 @@ class TimeRecordPhotoMappingTest {
 
         assertEquals("old-photo", PhotoType.ARRIVAL.reference(record))
         assertNull(PhotoType.DEPARTURE.reference(record))
+        assertNull(record.departureAt)
     }
 
     @Test
     fun `both photos survive entity round trip`() {
-        val record = TimeRecord("id", 123L, "note", "arrival-photo", "departure-photo")
+        val record = TimeRecord("id", 123L, "note", "arrival-photo", "departure-photo", 456L, true)
         val restored = TimeRecordEntity.fromDomainModel(record).toDomainModel()
 
         assertEquals(record, restored)

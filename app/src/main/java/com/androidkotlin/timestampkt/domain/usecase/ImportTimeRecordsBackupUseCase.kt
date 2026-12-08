@@ -15,7 +15,7 @@ class ImportTimeRecordsBackupUseCase @Inject constructor(
     suspend operator fun invoke(backupJson: String): Int {
         val root = JSONObject(backupJson)
         val schemaVersion = root.optInt("schemaVersion", 0)
-        require(schemaVersion == 1) { "지원하지 않는 백업 파일입니다." }
+        require(schemaVersion in 1..2) { "지원하지 않는 백업 파일입니다." }
 
         val recordsJson = root.getJSONArray("records")
         val records = buildList {
@@ -25,7 +25,9 @@ class ImportTimeRecordsBackupUseCase @Inject constructor(
                     TimeRecord(
                         id = item.getString("id"),
                         timestamp = item.getLong("timestamp"),
-                        note = item.optString("note", "")
+                        note = item.optString("note", ""),
+                        departureAt = if (item.isNull("departureAt")) null else item.getLong("departureAt"),
+                        departureTimeManual = !item.isNull("departureAt") && item.optBoolean("departureTimeManual")
                     )
                 )
             }

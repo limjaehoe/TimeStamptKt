@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
@@ -19,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.androidkotlin.timestampkt.data.preferences.SettingsManager
 import com.androidkotlin.timestampkt.domain.model.PhotoPromptSchedule
@@ -155,6 +157,14 @@ fun SettingsScreen(
                             selected = !darkModeEnabled,
                             onClick = { onDarkModeChange(false) },
                             label = { Text("일반 모드") },
+                            leadingIcon = if (!darkModeEnabled) ({
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize))
+                            }) else null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             modifier = Modifier.weight(1f)
                         )
 
@@ -162,6 +172,14 @@ fun SettingsScreen(
                             selected = darkModeEnabled,
                             onClick = { onDarkModeChange(true) },
                             label = { Text("다크 모드") },
+                            leadingIcon = if (darkModeEnabled) ({
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize))
+                            }) else null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -195,7 +213,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "앱 시작 시 자동 기록",
                                 style = MaterialTheme.typography.bodyLarge
@@ -216,7 +234,10 @@ fun SettingsScreen(
                             }
                         )
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -237,31 +258,44 @@ fun SettingsScreen(
                                 window.start / 60, window.start % 60, window.end / 60, window.end % 60,
                                 if (window.crossesMidnight) " (다음 날)" else "")
                             Spacer(modifier = Modifier.height(8.dp))
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Text("${type.label} 시간대")
-                                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
-                                    val use24Hour = android.text.format.DateFormat.is24HourFormat(context)
-                                    TimePickerDialog(context, { _, startHour, startMinute ->
-                                        TimePickerDialog(context, { _, endHour, endMinute ->
-                                            val updated = PhotoTimeWindow(startHour * 60 + startMinute, endHour * 60 + endMinute)
-                                            scope.launch {
-                                                if (!settingsManager.setPhotoPromptWindow(type, updated)) {
-                                                    Toast.makeText(context, "시작과 종료 시간을 다르게 설정하고 다른 시간대와 겹치지 않게 해주세요", Toast.LENGTH_LONG).show()
-                                                }
+                            val selectTime: () -> Unit = {
+                                val use24Hour = android.text.format.DateFormat.is24HourFormat(context)
+                                TimePickerDialog(context, { _, startHour, startMinute ->
+                                    TimePickerDialog(context, { _, endHour, endMinute ->
+                                        val updated = PhotoTimeWindow(startHour * 60 + startMinute, endHour * 60 + endMinute)
+                                        scope.launch {
+                                            if (!settingsManager.setPhotoPromptWindow(type, updated)) {
+                                                Toast.makeText(context, "시작과 종료 시간을 다르게 설정하고 다른 시간대와 겹치지 않게 해주세요", Toast.LENGTH_LONG).show()
                                             }
-                                        }, window.end / 60, window.end % 60, use24Hour).apply {
-                                            setTitle("${type.label} 제안 종료 시간")
-                                            show()
                                         }
-                                    }, window.start / 60, window.start % 60, use24Hour).apply {
-                                        setTitle("${type.label} 제안 시작 시간")
+                                    }, window.end / 60, window.end % 60, use24Hour).apply {
+                                        setTitle("${type.label} 제안 종료 시간")
                                         show()
                                     }
-                                }) { Text(formatted) }
+                                }, window.start / 60, window.start % 60, use24Hour).apply {
+                                    setTitle("${type.label} 제안 시작 시간")
+                                    show()
+                                }
+                            }
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val minRowWidth = if (window.crossesMidnight) 320.dp else 260.dp
+                                if (maxWidth < minRowWidth || LocalDensity.current.fontScale > 1.2f) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Text("${type.label} 시간대")
+                                        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = selectTime) {
+                                            Text(formatted)
+                                        }
+                                    }
+                                } else {
+                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${type.label} 시간대")
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        OutlinedButton(onClick = selectTime) { Text(formatted) }
+                                    }
+                                }
                             }
                         }
-                        Text("종료 시각은 포함되지 않습니다.", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -282,7 +316,7 @@ fun SettingsScreen(
                             Text(label)
                         }
                     }
-                    Text("앱을 열 때 기간이 지난 사진만 삭제합니다. 갤러리에 저장된 사진은 삭제하지 않습니다.",
+                    Text("앱을 열 때 기간이 지난 사진만 삭제합니다. 이전에 갤러리에 저장한 사진은 삭제되지 않습니다.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

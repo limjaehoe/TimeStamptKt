@@ -11,6 +11,8 @@ interface TimeRecordRepository {
     suspend fun addRecord(record: TimeRecord)
     suspend fun updateRecord(record: TimeRecord)
     suspend fun replacePhotoIfMatching(recordId: String, type: PhotoType, oldUri: String?, newUri: String?): Boolean
+    suspend fun attachDeparturePhoto(recordId: String, oldUri: String?, newUri: String, capturedAt: Long): Boolean
+    suspend fun enterDepartureTime(recordId: String, photo: String, previousAt: Long?, enteredAt: Long): Boolean
     suspend fun deleteRecord(record: TimeRecord)
     suspend fun deleteAllRecords()
     suspend fun replaceAllRecords(records: List<TimeRecord>)

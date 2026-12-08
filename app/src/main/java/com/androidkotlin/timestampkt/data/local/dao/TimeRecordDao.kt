@@ -28,6 +28,15 @@ interface TimeRecordDao {
     @Query("UPDATE time_records SET departurePhotoUri = :newUri WHERE id = :recordId AND departurePhotoUri IS :oldUri")
     suspend fun replaceDeparturePhoto(recordId: String, oldUri: String?, newUri: String?): Int
 
+    @Query("""UPDATE time_records SET departurePhotoUri = :newUri, departureAt = :capturedAt,
+        departureTimeManual = 0 WHERE id = :recordId AND departurePhotoUri IS :oldUri""")
+    suspend fun attachDeparturePhoto(recordId: String, oldUri: String?, newUri: String, capturedAt: Long): Int
+
+    @Query("""UPDATE time_records SET departureAt = :enteredAt, departureTimeManual = 1
+        WHERE id = :recordId AND departurePhotoUri = :photo AND departureAt IS :previousAt
+        AND (departureAt IS NULL OR departureTimeManual = 1)""")
+    suspend fun enterDepartureTime(recordId: String, photo: String, previousAt: Long?, enteredAt: Long): Int
+
     @Delete
     suspend fun delete(record: TimeRecordEntity)
 

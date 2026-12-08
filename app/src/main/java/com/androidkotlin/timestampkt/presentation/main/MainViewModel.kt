@@ -104,8 +104,12 @@ class MainViewModel @Inject constructor(
                 photoMutex.withLock {
                     var reference: String? = null
                     try {
-                        reference = saveWatermarkedPhoto(appContext, file)
-                        val attached = timeRecordRepository.replacePhotoIfMatching(recordId, type, previous, reference)
+                        val saved = saveWatermarkedPhoto(appContext, file)
+                        reference = saved.reference
+                        val attached = when (type) {
+                            PhotoType.DEPARTURE -> timeRecordRepository.attachDeparturePhoto(recordId, previous, reference, saved.capturedAt)
+                            PhotoType.ARRIVAL -> timeRecordRepository.replacePhotoIfMatching(recordId, type, previous, reference)
+                        }
                         if (attached) {
                             previous?.let { photoFile(appContext, it)?.delete() }
                             _operationMessage.value = "${type.label} 사진이 저장되었습니다"
@@ -150,6 +154,22 @@ class MainViewModel @Inject constructor(
                             timeRecordRepository.replacePhotoIfMatching(record.id, type, reference, EXPIRED_PHOTO)
                         }
                     }
+                }
+            }
+        }
+    }
+
+    fun enterDepartureTime(record: TimeRecord, enteredAt: Long) {
+        val photo = record.departurePhotoUri ?: return
+        if (photo == EXPIRED_PHOTO || workDurationSeconds(record.timestamp, enteredAt) == null ||
+            enteredAt > System.currentTimeMillis()) return
+        viewModelScope.launch {
+            photoMutex.withLock {
+                _operationMessage.value = try {
+                    if (timeRecordRepository.enterDepartureTime(record.id, photo, record.departureAt, enteredAt))
+                        "퇴근 시각을 저장했습니다" else "기록 또는 사진이 변경되었습니다"
+                } catch (e: Exception) {
+                    "퇴근 시각을 저장하지 못했습니다"
                 }
             }
         }

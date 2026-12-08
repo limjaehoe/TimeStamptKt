@@ -25,6 +25,12 @@ class ExportTimeRecordsBackupUseCase @Inject constructor(
                     .put("id", record.id)
                     .put("timestamp", record.timestamp)
                     .put("note", record.note)
+                    .apply {
+                        record.departureAt?.let {
+                            put("departureAt", it)
+                            put("departureTimeManual", record.departureTimeManual)
+                        }
+                    }
             )
         }
 
@@ -48,7 +54,7 @@ class ExportTimeRecordsBackupUseCase @Inject constructor(
         }
 
         return JSONObject()
-            .put("schemaVersion", 1)
+            .put("schemaVersion", 2)
             .put("createdAt", System.currentTimeMillis())
             .put("records", recordArray)
             .put("leaveRecords", leaveRecordArray)

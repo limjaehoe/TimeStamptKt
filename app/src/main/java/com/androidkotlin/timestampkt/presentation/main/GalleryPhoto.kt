@@ -26,7 +26,9 @@ internal fun photoContentUri(context: Context, reference: String): android.net.U
     else android.net.Uri.parse(reference)
 }
 
-internal fun saveWatermarkedPhoto(context: Context, file: File): String {
+internal data class SavedPhoto(val reference: String, val capturedAt: Long)
+
+internal fun saveWatermarkedPhoto(context: Context, file: File): SavedPhoto {
     val exif = ExifInterface(file.absolutePath)
     val capturedAt = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
         ?.let { runCatching { SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).parse(it) }.getOrNull() }
@@ -78,7 +80,7 @@ internal fun saveWatermarkedPhoto(context: Context, file: File): String {
         val output = File(directory, name)
         try {
             output.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
-            return INTERNAL_PHOTO_PREFIX + name
+            return SavedPhoto(INTERNAL_PHOTO_PREFIX + name, capturedAt.time)
         } catch (error: Exception) {
             output.delete()
             throw error

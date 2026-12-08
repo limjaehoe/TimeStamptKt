@@ -313,6 +313,15 @@ fun TimeStampScreen(
         }
 
         // 페이징된 기록 목록
+        val todayStart = remember(currentTime / 60000) {
+            Calendar.getInstance().apply {
+                timeInMillis = currentTime
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
@@ -327,6 +336,8 @@ fun TimeStampScreen(
                 if (record != null) {
                     TimeRecordItem(
                         record = record,
+                        isToday = record.timestamp >= todayStart,
+                        onEnterDeparture = { time -> viewModel.enterDepartureTime(record, time) },
                         onTakePhoto = { type -> onTakePhoto(record, type) },
                         onViewPhoto = { type -> onViewPhoto(record, type) },
                         onSharePhoto = { type -> onSharePhoto(record, type) },
@@ -450,6 +461,8 @@ fun ErrorItem(onRetry: () -> Unit) {
 @Composable
 fun TimeRecordItem(
     record: TimeRecord,
+    isToday: Boolean,
+    onEnterDeparture: (Long) -> Unit,
     onTakePhoto: (PhotoType) -> Unit,
     onViewPhoto: (PhotoType) -> Unit,
     onSharePhoto: (PhotoType) -> Unit,
@@ -462,6 +475,7 @@ fun TimeRecordItem(
 
     var expanded by remember { mutableStateOf(false) }
     var showSharePhotoDialog by remember { mutableStateOf(false) }
+    var showDepartureDialog by androidx.compose.runtime.saveable.rememberSaveable(record.id) { mutableStateOf(false) }
     val availablePhotos = PhotoType.entries.filter { type ->
         type.reference(record)?.let { it != EXPIRED_PHOTO } == true
     }
@@ -503,6 +517,7 @@ fun TimeRecordItem(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    WorkDurationLabel(record, isToday)
                     PhotoType.entries.forEach { type ->
                         val reference = type.reference(record)
                         if (reference == EXPIRED_PHOTO) {
@@ -545,6 +560,13 @@ fun TimeRecordItem(
                                 )
                             }
                         }
+                        if (PhotoType.DEPARTURE in availablePhotos && (record.departureAt == null || record.departureTimeManual)) {
+                            DropdownMenuItem(
+                                text = { Text(if (record.departureAt == null) "퇴근 시각 입력" else "퇴근 시각 수정") },
+                                onClick = { expanded = false; showDepartureDialog = true },
+                                leadingIcon = { Icon(Icons.Default.Schedule, contentDescription = null) }
+                            )
+                        }
                         if (availablePhotos.isNotEmpty()) {
                             DropdownMenuItem(
                                 text = { Text("사진 공유") },
@@ -586,6 +608,18 @@ fun TimeRecordItem(
                     }
                 }
             }
+        }
+    }
+
+    if (showDepartureDialog && PhotoType.DEPARTURE in availablePhotos &&
+        (record.departureAt == null || record.departureTimeManual)) {
+        key(record.id, record.departurePhotoUri, record.departureAt) {
+            DepartureTimeDialog(
+                record = record,
+                onViewPhoto = { onViewPhoto(PhotoType.DEPARTURE) },
+                onDismiss = { showDepartureDialog = false },
+                onConfirm = { onEnterDeparture(it); showDepartureDialog = false }
+            )
         }
     }
 

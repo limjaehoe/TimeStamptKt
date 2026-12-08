@@ -18,7 +18,7 @@ import com.androidkotlin.timestampkt.data.local.entity.TimeRecordEntity
         LeaveRecordEntity::class,
         LeaveYearSettingEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class TimeRecordDatabase : RoomDatabase() {
@@ -66,6 +66,13 @@ abstract class TimeRecordDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE time_records ADD COLUMN departureAt INTEGER")
+                db.execSQL("ALTER TABLE time_records ADD COLUMN departureTimeManual INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getDatabase(context: Context): TimeRecordDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -73,7 +80,7 @@ abstract class TimeRecordDatabase : RoomDatabase() {
                     TimeRecordDatabase::class.java,
                     "timerecord_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                 INSTANCE = instance
                 instance
