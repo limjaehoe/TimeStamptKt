@@ -130,9 +130,14 @@ fun MainScreen(
         AlertDialog(
             onDismissRequest = { showDeletePhotoDialog = false },
             title = { Text("${selectedPhotoType.label} 사진 삭제") },
-            text = { Text(if (currentRecord?.let { selectedPhotoType.reference(it) }?.startsWith(INTERNAL_PHOTO_PREFIX) == true)
-                "사진을 삭제하시겠습니까? 출근 기록은 유지됩니다."
-                else "기록에서 사진 연결을 삭제합니다. 갤러리 사진은 유지됩니다.") },
+            text = {
+                val record = currentRecord
+                val internal = record?.let { selectedPhotoType.reference(it) }?.startsWith(INTERNAL_PHOTO_PREFIX) == true
+                val message = if (internal) "사진을 삭제합니다. 출근 기록은 유지됩니다."
+                    else "기록에서 사진 연결을 삭제합니다. 갤러리 사진은 유지됩니다."
+                Text(if (selectedPhotoType == PhotoType.DEPARTURE && record?.departureAt != null)
+                    "$message\n퇴근 시각과 9시간 기준 판정도 함께 삭제됩니다." else message)
+            },
             confirmButton = {
                 TextButton(onClick = {
                     val record = currentRecord

@@ -25,7 +25,11 @@ interface TimeRecordDao {
     @Query("UPDATE time_records SET photoUri = :newUri WHERE id = :recordId AND photoUri IS :oldUri")
     suspend fun replaceArrivalPhoto(recordId: String, oldUri: String?, newUri: String?): Int
 
-    @Query("UPDATE time_records SET departurePhotoUri = :newUri WHERE id = :recordId AND departurePhotoUri IS :oldUri")
+    // Expiry replaces the reference with a marker; explicit removal passes null.
+    @Query("""UPDATE time_records SET departurePhotoUri = :newUri,
+        departureAt = CASE WHEN :newUri IS NULL THEN NULL ELSE departureAt END,
+        departureTimeManual = CASE WHEN :newUri IS NULL THEN 0 ELSE departureTimeManual END
+        WHERE id = :recordId AND departurePhotoUri IS :oldUri AND :oldUri IS NOT NULL""")
     suspend fun replaceDeparturePhoto(recordId: String, oldUri: String?, newUri: String?): Int
 
     @Query("""UPDATE time_records SET departurePhotoUri = :newUri, departureAt = :capturedAt,
